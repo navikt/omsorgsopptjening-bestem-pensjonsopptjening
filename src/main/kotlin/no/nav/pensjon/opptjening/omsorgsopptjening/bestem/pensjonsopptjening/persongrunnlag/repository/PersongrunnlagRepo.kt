@@ -1,5 +1,7 @@
 package no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.persongrunnlag.repository
 
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.HistorikkInnslagFactory
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.tilJsonArrayString
 import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.persongrunnlag.model.PersongrunnlagMelding
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.deserialize
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.deserializeList
@@ -23,6 +25,7 @@ import kotlin.time.toJavaDuration
 @Component
 class PersongrunnlagRepo(
     private val jdbcTemplate: NamedParameterJdbcTemplate,
+    private val historikkInnslagFactory: HistorikkInnslagFactory,
     private val clock: Clock = Clock.systemUTC()
 ) {
     private val log: Logger = LoggerFactory.getLogger(this::class.java)
@@ -51,11 +54,12 @@ class PersongrunnlagRepo(
      * @return Id til rad som ble lagret i databasen - null dersom raden eksisterte fra før (duplikat)
      */
     fun lagre(melding: PersongrunnlagMelding.Lest): UUID? {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         val keyHolder = GeneratedKeyHolder()
         jdbcTemplate.update(
             //language=postgres-psql
-            """insert into melding (melding, correlation_id, innlesing_id, opprettet, statushistorikk, status, karantene_til) 
-              |values (to_jsonb(:melding::jsonb), :correlation_id, :innlesing_id, :opprettet::timestamptz, to_jsonb(:statushistorikk::jsonb), :status, :karanteneTil::timestamptz) 
+            """insert into melding (melding, correlation_id, innlesing_id, opprettet, statushistorikk, status, karantene_til, endringshistorikk) 
+              |values (to_jsonb(:melding::jsonb), :correlation_id, :innlesing_id, :opprettet::timestamptz, to_jsonb(:statushistorikk::jsonb), :status, :karanteneTil::timestamptz, to_jsonb(:endringshistorikk::jsonb)) 
               |on conflict (correlation_id, innlesing_id) where status <> 'Stoppet' do nothing 
               |returning id
             """.trimMargin(),
@@ -68,6 +72,7 @@ class PersongrunnlagRepo(
                     "status" to "Klar",
                     "karanteneTil" to null,
                     "statushistorikk" to melding.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                 ),
             ),
             keyHolder
@@ -79,12 +84,13 @@ class PersongrunnlagRepo(
     fun lagre(meldinger: List<PersongrunnlagMelding.Lest>) {
         jdbcTemplate.batchUpdate(
             //language=postgres-psql
-            """insert into melding (melding, correlation_id, innlesing_id, opprettet, statushistorikk, status, karantene_til) 
-              |values (to_jsonb(:melding::jsonb), :correlation_id, :innlesing_id, :opprettet::timestamptz, to_jsonb(:statushistorikk::jsonb), :status, :karanteneTil::timestamptz) 
+            """insert into melding (melding, correlation_id, innlesing_id, opprettet, statushistorikk, status, karantene_til, endringshistorikk) 
+              |values (to_jsonb(:melding::jsonb), :correlation_id, :innlesing_id, :opprettet::timestamptz, to_jsonb(:statushistorikk::jsonb), :status, :karanteneTil::timestamptz, to_jsonb(:endringshistorikk::jsonb)) 
               |on conflict (correlation_id, innlesing_id) where status <> 'Stoppet' do nothing 
               |returning id
             """.trimMargin(),
             meldinger.map {
+                val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
                 MapSqlParameterSource(
                     mapOf<String, Any?>(
                         "melding" to serialize(it.innhold),
@@ -94,6 +100,7 @@ class PersongrunnlagRepo(
                         "status" to "Klar",
                         "karanteneTil" to null,
                         "statushistorikk" to it.statushistorikk.serializeList(),
+                        "endringshistorikk" to historikkInnslag,
                     ),
                 )
             }.toTypedArray()
@@ -101,14 +108,16 @@ class PersongrunnlagRepo(
     }
 
     fun updateStatus(melding: PersongrunnlagMelding.Mottatt) {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         jdbcTemplate.update(
-            """update melding set status = :status, karantene_til = :karanteneTil::timestamptz, statushistorikk = to_jsonb(:statushistorikk::jsonb) where id = :id""",
+            """update melding set status = :status, karantene_til = :karanteneTil::timestamptz, statushistorikk = to_jsonb(:statushistorikk::jsonb), endringshistorikk = endringshistorikk || to_jsonb(:endringshistorikk::jsonb) where id = :id""",
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "id" to melding.id,
                     "status" to melding.status.databaseName(),
                     "karanteneTil" to melding.status.karanteneTilString(),
-                    "statushistorikk" to melding.statushistorikk.serializeList()
+                    "statushistorikk" to melding.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag
                 ),
             ),
         )

@@ -1,6 +1,8 @@
 package no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.brev.repository
 
 import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.brev.model.Brev
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.HistorikkInnslagFactory
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.tilJsonArrayString
 import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.omsorgsopptjening.model.BrevÅrsak
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.CorrelationId
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.InnlesingId
@@ -21,6 +23,7 @@ import kotlin.time.toJavaDuration
 @Component
 class BrevRepository(
     private val jdbcTemplate: NamedParameterJdbcTemplate,
+    private val historikkInnslagFactory: HistorikkInnslagFactory,
     private val clock: Clock = Clock.systemUTC()
 ) {
 
@@ -42,15 +45,17 @@ class BrevRepository(
     }
 
     fun persist(brev: Brev.Transient): Brev.Persistent {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         val keyHolder = GeneratedKeyHolder()
         jdbcTemplate.update(
-            """insert into brev (behandlingId, årsak, status, karantene_til, statushistorikk) 
-                |values (:behandlingId, :arsak, :status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb))""".trimMargin(),
+            """insert into brev (behandlingId, årsak, status, karantene_til, statushistorikk, endringshistorikk) 
+                |values (:behandlingId, :arsak, :status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb), to_jsonb(:endringshistorikk::jsonb))""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "behandlingId" to brev.behandlingId,
                     "arsak" to brev.årsak.toDb(),
                     "statushistorikk" to brev.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to brev.status.databaseName(),
                     "karantene_til" to brev.status.karanteneTilString(),
                 ),
@@ -62,16 +67,19 @@ class BrevRepository(
     }
 
     fun updateStatus(brev: Brev.Persistent) {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         jdbcTemplate.update(
             """update brev set 
                 | statushistorikk = to_jsonb(:statushistorikk::jsonb),
                 | status = :status,
-                | karantene_til = :karantene_til::timestamptz
+                | karantene_til = :karantene_til::timestamptz,
+                | endringshistorikk = endringshistorikk || to_jsonb(:endringshistorikk::jsonb)
                 | where id = :id""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "id" to brev.id,
                     "statushistorikk" to brev.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to brev.status.databaseName(),
                     "karantene_til" to brev.status.karanteneTilString(),
                 ),

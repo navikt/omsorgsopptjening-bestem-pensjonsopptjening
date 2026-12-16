@@ -1,5 +1,7 @@
 package no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.oppgave.repository
 
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.HistorikkInnslagFactory
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.tilJsonArrayString
 import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.oppgave.model.Oppgave
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.CorrelationId
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.InnlesingId
@@ -23,6 +25,7 @@ import kotlin.time.toJavaDuration
 @Component
 class OppgaveRepo(
     private val jdbcTemplate: NamedParameterJdbcTemplate,
+    private val historikkInnslagFactory: HistorikkInnslagFactory,
     private val clock: Clock = Clock.systemUTC()
 ) {
     private fun Oppgave.Status.databaseName(): String {
@@ -44,16 +47,18 @@ class OppgaveRepo(
     }
 
     fun persist(oppgave: Oppgave.Transient): Oppgave.Persistent {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         val keyHolder = GeneratedKeyHolder()
         jdbcTemplate.update(
-            """insert into oppgave (behandlingId, meldingId, detaljer, status, karantene_til, statushistorikk) 
-                |values (:behandlingId, :meldingId, to_jsonb(:detaljer::jsonb), :status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb))""".trimMargin(),
+            """insert into oppgave (behandlingId, meldingId, detaljer, status, karantene_til, statushistorikk, endringshistorikk) 
+                |values (:behandlingId, :meldingId, to_jsonb(:detaljer::jsonb), :status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb), to_jsonb(:endringshistorikk::jsonb))""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "behandlingId" to oppgave.behandlingId,
                     "meldingId" to oppgave.meldingId,
                     "detaljer" to serialize(oppgave.detaljer),
                     "statushistorikk" to oppgave.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to oppgave.status.databaseName(),
                     "karantene_til" to oppgave.status.karanteneTilString(),
                 ),
@@ -64,17 +69,20 @@ class OppgaveRepo(
     }
 
     fun updateStatus(oppgave: Oppgave.Persistent) {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         jdbcTemplate.update(
             """update oppgave
                 | set status = :status,
                 | karantene_til = :karantene_til::timestamptz,
-                | statushistorikk = to_jsonb(:statushistorikk::jsonb) 
+                | statushistorikk = to_jsonb(:statushistorikk::jsonb),
+                | endringshistorikk = endringshistorikk || to_jsonb(:endringshistorikk::jsonb) 
                 | where id = :id""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "id" to oppgave.id,
                     "status" to serialize(oppgave.status),
                     "statushistorikk" to oppgave.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to oppgave.status.databaseName(),
                     "karantene_til" to oppgave.status.karanteneTilString(),
                 ),
