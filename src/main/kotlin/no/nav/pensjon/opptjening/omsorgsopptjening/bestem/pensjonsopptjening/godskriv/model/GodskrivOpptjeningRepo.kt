@@ -1,5 +1,7 @@
 package no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.godskriv.model
 
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.HistorikkInnslagFactory
+import no.nav.pensjon.opptjening.omsorgsopptjening.bestem.pensjonsopptjening.endringshistorikk.tilJsonArrayString
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.CorrelationId
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.InnlesingId
 import no.nav.pensjon.opptjening.omsorgsopptjening.felles.deserializeList
@@ -20,6 +22,7 @@ import kotlin.time.toJavaDuration
 @Component
 class GodskrivOpptjeningRepo(
     private val jdbcTemplate: NamedParameterJdbcTemplate,
+    private val historikkInnslagFactory: HistorikkInnslagFactory,
     private val clock: Clock = Clock.systemUTC()
 ) {
     private fun GodskrivOpptjening.Status.databaseName(): String {
@@ -40,14 +43,16 @@ class GodskrivOpptjeningRepo(
     }
 
     fun persist(godskrivOpptjening: GodskrivOpptjening.Transient): GodskrivOpptjening.Persistent {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         val keyHolder = GeneratedKeyHolder()
         jdbcTemplate.update(
-            """insert into godskriv_opptjening (behandlingId,status, karantene_til, statushistorikk)
-                |values (:behandlingId,:status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb))""".trimMargin(),
+            """insert into godskriv_opptjening (behandlingId,status, karantene_til, statushistorikk, endringshistorikk)
+                |values (:behandlingId,:status, :karantene_til::timestamptz, to_jsonb(:statushistorikk::jsonb), to_jsonb(:endringshistorikk::jsonb))""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "behandlingId" to godskrivOpptjening.behandlingId,
                     "statushistorikk" to godskrivOpptjening.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to godskrivOpptjening.status.databaseName(),
                     "karantene_til" to godskrivOpptjening.status.karanteneTilString(),
                 ),
@@ -58,17 +63,20 @@ class GodskrivOpptjeningRepo(
     }
 
     fun updateStatus(godskrivOpptjening: GodskrivOpptjening.Persistent) {
+        val historikkInnslag = historikkInnslagFactory.create().tilJsonArrayString()
         jdbcTemplate.update(
             """update godskriv_opptjening
                 | set status = :status,
                 | karantene_til =:karantene_til::timestamptz,
-                | statushistorikk = to_jsonb(:statushistorikk::jsonb)
+                | statushistorikk = to_jsonb(:statushistorikk::jsonb),
+                | endringshistorikk = endringshistorikk || to_jsonb(:endringshistorikk::jsonb)
                 | where id = :id""".trimMargin(),
             MapSqlParameterSource(
                 mapOf<String, Any?>(
                     "id" to godskrivOpptjening.id,
                     "status" to serialize(godskrivOpptjening.status),
                     "statushistorikk" to godskrivOpptjening.statushistorikk.serializeList(),
+                    "endringshistorikk" to historikkInnslag,
                     "status" to godskrivOpptjening.status.databaseName(),
                     "karantene_til" to godskrivOpptjening.status.karanteneTilString(),
                 ),
